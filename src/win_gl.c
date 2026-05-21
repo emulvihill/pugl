@@ -179,7 +179,10 @@ puglWinGlConfigure(PuglView* view)
       return puglWinError(&fakeWin, PUGL_SET_FORMAT_FAILED);
     }
 
-    DescribePixelFormat(impl->hdc, impl->pfId, sizeof(impl->pfd), &impl->pfd);
+    // Describe against the fake DC: impl->hdc is still NULL here (real
+    // window is created later in puglWinGlCreate). Using NULL leaves pfd
+    // zero-filled and breaks SetPixelFormat on strict drivers.
+    DescribePixelFormat(fakeWin.hdc, impl->pfId, sizeof(impl->pfd), &impl->pfd);
   } else {
     // Modern extensions not available, use basic pixel format
     impl->pfd  = fakePfd;
@@ -232,14 +235,16 @@ puglWinGlCreate(PuglView* view)
     return PUGL_SET_FORMAT_FAILED;
   }
 
-  // Create GL context
-  if (surface->procs.wglCreateContextAttribs &&
-      !(surface->hglrc = surface->procs.wglCreateContextAttribs(
-          impl->hdc, 0, contextAttribs))) {
-    return PUGL_CREATE_CONTEXT_FAILED;
-  }
-
-  if (!(surface->hglrc = wglCreateContext(impl->hdc))) {
+  // Create GL context. Prefer the modern wglCreateContextAttribs path so we
+  // honor the requested major/minor/profile hints (e.g. GL 3.3 core). Only
+  // fall back to legacy wglCreateContext when the extension isn't available;
+  // calling both unconditionally overwrites the modern handle and leaks it.
+  if (surface->procs.wglCreateContextAttribs) {
+    if (!(surface->hglrc = surface->procs.wglCreateContextAttribs(
+            impl->hdc, 0, contextAttribs))) {
+      return PUGL_CREATE_CONTEXT_FAILED;
+    }
+  } else if (!(surface->hglrc = wglCreateContext(impl->hdc))) {
     return PUGL_CREATE_CONTEXT_FAILED;
   }
 

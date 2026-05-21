@@ -121,7 +121,7 @@ puglWinStatus(const BOOL success)
 }
 
 static bool
-puglRegisterWindowClass(const char* name)
+puglRegisterWindowClass(PuglWorld* world, const char* name)
 {
   ArgStringChar* const nameArg = puglArgStringNew(name);
 
@@ -133,8 +133,15 @@ puglRegisterWindowClass(const char* name)
     module = GetModuleHandle(NULL);
   }
 
+  // Remember the module so puglFreeWorldInternals can unregister against the
+  // same hInstance the class was registered with. Without this, the class
+  // stays registered after DLL unload with a wndProc pointing into freed
+  // memory; rescan/reload then crashes on the first WM_* message.
+  world->impl->classModule = module;
+
   WNDCLASSEX wc = PUGL_INIT_STRUCT;
   if (GetClassInfoEx(module, nameArg, &wc)) {
+    puglArgStringFree(nameArg);
     return true; // Already registered
   }
 
@@ -302,7 +309,8 @@ puglRealize(PuglView* view)
   view->hints[PUGL_REFRESH_RATE] = (int)devMode.dmDisplayFrequency;
 
   // Register window class if necessary
-  if (!puglRegisterWindowClass(view->world->strings[PUGL_CLASS_NAME])) {
+  if (!puglRegisterWindowClass(view->world,
+                               view->world->strings[PUGL_CLASS_NAME])) {
     return PUGL_REGISTRATION_FAILED;
   }
 
@@ -416,11 +424,15 @@ puglFreeViewInternals(PuglView* view)
 void
 puglFreeWorldInternals(PuglWorld* world)
 {
-  const char* const    className    = world->strings[PUGL_CLASS_NAME];
-  ArgStringChar* const classNameArg = puglArgStringNew(className);
-
-  UnregisterClass(classNameArg, NULL);
-  puglArgStringFree(classNameArg);
+  // Pass the exact hInstance the class was registered against. Class
+  // identity on Windows is (hInstance, name) — UnregisterClass with NULL
+  // here fails silently and leaves the class registered.
+  if (world->impl->classModule) {
+    const char* const    className    = world->strings[PUGL_CLASS_NAME];
+    ArgStringChar* const classNameArg = puglArgStringNew(className);
+    UnregisterClass(classNameArg, world->impl->classModule);
+    puglArgStringFree(classNameArg);
+  }
   free(world->impl);
 }
 

@@ -15,7 +15,8 @@
 typedef PIXELFORMATDESCRIPTOR PuglWinPFD;
 
 struct PuglWorldInternalsImpl {
-  double timerFrequency;
+  double  timerFrequency;
+  HMODULE classModule; // Module the window class was registered against
 };
 
 struct PuglInternalsImpl {
