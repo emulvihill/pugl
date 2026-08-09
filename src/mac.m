@@ -1243,6 +1243,16 @@ puglApplySizeHint(PuglView* const view, const PuglSizeHint hint)
 
   case PUGL_MIN_ASPECT:
   case PUGL_MAX_ASPECT:
+    // Cocoa has no min/max aspect range, but the common min == max case is
+    // exactly a fixed content aspect ratio, so honor it as one.
+    if (puglIsValidArea(view->sizeHints[PUGL_MIN_ASPECT]) &&
+        puglIsValidArea(view->sizeHints[PUGL_MAX_ASPECT]) &&
+        view->sizeHints[PUGL_MIN_ASPECT].width ==
+          view->sizeHints[PUGL_MAX_ASPECT].width &&
+        view->sizeHints[PUGL_MIN_ASPECT].height ==
+          view->sizeHints[PUGL_MAX_ASPECT].height) {
+      [view->impl->window setContentAspectRatio:sizePoints(view, width, height)];
+    }
     break;
   }
 
