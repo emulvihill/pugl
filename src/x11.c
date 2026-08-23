@@ -598,6 +598,13 @@ puglRealize(PuglView* const view)
   // Create a colormap based on the visual info from the backend
   attr.colormap = XCreateColormap(display, parent, impl->vi->visual, AllocNone);
 
+  // Set an explicit border pixel so that the border pixmap does not default to
+  // CopyFromParent, which X rejects with BadMatch whenever the view's visual
+  // has a different depth than its parent's.  The border is never drawn here
+  // (the window is created with a zero border width), so the value is
+  // immaterial.
+  attr.border_pixel = 0;
+
   // Set the event mask to request all of the event types we react to
   attr.event_mask |= ButtonPressMask;
   attr.event_mask |= ButtonReleaseMask;
@@ -627,7 +634,7 @@ puglRealize(PuglView* const view)
                             impl->vi->depth,
                             InputOutput,
                             impl->vi->visual,
-                            CWColormap | CWEventMask,
+                            CWBorderPixel | CWColormap | CWEventMask,
                             &attr);
 
   // Create the backend drawing context/surface
@@ -2428,9 +2435,36 @@ puglX11Configure(PuglView* view)
   XVisualInfo          pat     = PUGL_INIT_STRUCT;
   int                  n       = 0;
 
+  // Prefer a TrueColor visual at the screen's default depth.  Taking whatever
+  // visual the server happens to list first is arbitrary, and picks a depth-32
+  // ARGB visual on servers that list one first (Xvnc, for example) even though
+  // nothing asked for an alpha channel.  Such a view mismatches the depth of a
+  // typical parent window, and renders as fully transparent under a compositor
+  // unless every drawing path is careful to write alpha.
+  XVisualInfo match = PUGL_INIT_STRUCT;
+
   pat.screen = impl->screen;
-  if (!(impl->vi = XGetVisualInfo(display, VisualScreenMask, &pat, &n))) {
-    return PUGL_BAD_CONFIGURATION;
+  if (XMatchVisualInfo(display,
+                       impl->screen,
+                       DefaultDepth(display, impl->screen),
+                       TrueColor,
+                       &match)) {
+    // Re-query by ID so that the result is owned by Xlib and freed with XFree,
+    // like every other assignment to impl->vi.
+    pat.visualid = match.visualid;
+    impl->vi =
+      XGetVisualInfo(display, VisualScreenMask | VisualIDMask, &pat, &n);
+  }
+
+  if (!impl->vi) {
+    // No TrueColor visual at the default depth, so fall back to the first
+    // visual the screen offers rather than failing outright.
+    XVisualInfo any = PUGL_INIT_STRUCT;
+
+    any.screen = impl->screen;
+    if (!(impl->vi = XGetVisualInfo(display, VisualScreenMask, &any, &n))) {
+      return PUGL_BAD_CONFIGURATION;
+    }
   }
 
   view->hints[PUGL_RED_BITS]   = impl->vi->bits_per_rgb;
